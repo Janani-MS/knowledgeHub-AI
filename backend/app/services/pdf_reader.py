@@ -1,0 +1,17 @@
+import fitz
+
+
+def extract_pdf_pages(pdf_bytes: bytes) -> list[dict[str, int | str]]:
+    try:
+        with fitz.open(stream=pdf_bytes, filetype="pdf") as document:
+            if not document.is_pdf:
+                raise ValueError("Invalid or corrupted PDF.")
+            if document.needs_pass:
+                raise ValueError("Cannot extract text from an encrypted PDF.")
+
+            return [
+                {"page": index + 1, "text": page.get_text()}
+                for index, page in enumerate(document)
+            ]
+    except RuntimeError as error:
+        raise ValueError("Invalid or corrupted PDF.") from error
