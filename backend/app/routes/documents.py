@@ -1,8 +1,12 @@
+import logging
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 
 from ..services.document_processor import process_document
+from ..services.document_storage import store_document
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/documents")
 
@@ -35,11 +39,20 @@ async def upload_document(
                 status_code=400, detail=f"Failed to process document: {error}"
             ) from error
 
+        try:
+            document_id = store_document(filename, file_bytes, chunks)
+        except Exception as error:
+            logger.exception("Failed to store document.")
+            raise HTTPException(
+                status_code=500, detail="Failed to store document."
+            ) from error
+
         return {
             "filename": filename,
             "extension": extension,
             "size": size,
             "chunk_count": len(chunks),
+            "document_id": document_id,
         }
     finally:
         await file.close()
