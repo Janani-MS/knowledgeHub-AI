@@ -15,3 +15,4 @@ def _required_env(name: str) -> str:
 
 SUPABASE_URL: str = _required_env("SUPABASE_URL")
 SUPABASE_SECRET_KEY: str = _required_env("SUPABASE_SECRET_KEY")
+GEMINI_API_KEY: str = _required_env("GEMINI_API_KEY")

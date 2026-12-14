@@ -5,6 +5,7 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 
 from ..services.document_processor import process_document
 from ..services.document_storage import store_document
+from ..services.embedding_service import generate_embeddings
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,24 @@ async def upload_document(
             raise HTTPException(
                 status_code=400, detail=f"Failed to process document: {error}"
             ) from error
+
+        if not chunks:
+            raise HTTPException(
+                status_code=400, detail="Document contains no extractable text."
+            )
+
+        chunk_texts = [chunk["text"] for chunk in chunks]
+        try:
+            embeddings = generate_embeddings(chunk_texts)
+            if len(embeddings) != len(chunks):
+                raise ValueError("Embedding count does not match chunk count.")
+        except Exception as error:
+            raise HTTPException(
+                status_code=502, detail="Failed to generate embeddings."
+            ) from error
+
+        for chunk, embedding in zip(chunks, embeddings):
+            chunk["embedding"] = embedding
 
         try:
             document_id = store_document(filename, file_bytes, chunks)

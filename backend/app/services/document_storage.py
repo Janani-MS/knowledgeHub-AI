@@ -10,6 +10,7 @@ class ProcessedChunk(TypedDict):
     chunk_index: int
     page_number: int | None
     text: str
+    embedding: list[float]
 
 
 def _rollback_document(document_id: str, storage_path: str) -> list[str]:
@@ -51,9 +52,9 @@ def store_document(
     extension = Path(filename).suffix.lower()
     storage_path = f"{document_id}{extension}"
 
-    supabase.storage.from_("documents").upload(storage_path, file_bytes)
-
     try:
+        supabase.storage.from_("documents").upload(storage_path, file_bytes)
+
         supabase.schema("public").table("documents").insert(
             {
                 "id": document_id,
@@ -71,6 +72,7 @@ def store_document(
                     "chunk_index": chunk["chunk_index"],
                     "page_number": chunk["page_number"],
                     "content": chunk["text"],
+                    "embedding": chunk["embedding"],
                 }
                 for chunk in chunks
             ]
