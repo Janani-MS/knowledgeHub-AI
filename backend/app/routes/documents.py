@@ -1,11 +1,12 @@
 import logging
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 
 from ..services.document_processor import process_document
-from ..services.document_storage import list_documents, store_document
+from ..services.document_storage import delete_document, list_documents, store_document
 from ..services.embedding_service import generate_embeddings
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,21 @@ def get_documents(limit: int = Query(default=50, ge=1, le=100)) -> dict[str, Any
         raise HTTPException(
             status_code=500, detail="Failed to list documents."
         ) from error
+
+
+@router.delete("/{document_id}")
+def remove_document(document_id: UUID) -> dict[str, str]:
+    try:
+        deleted = delete_document(str(document_id))
+    except Exception as error:
+        logger.exception("Failed to delete document.")
+        raise HTTPException(
+            status_code=500, detail="Failed to delete document."
+        ) from error
+
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return {"message": "Document deleted successfully."}
 
 
 @router.post("/upload")

@@ -32,6 +32,35 @@ def list_documents(limit: int = 50) -> list[dict[str, Any]]:
     return response.data
 
 
+def delete_document(document_id: str) -> bool:
+    response = (
+        supabase.schema("public")
+        .table("documents")
+        .select("storage_path")
+        .eq("id", document_id)
+        .execute()
+    )
+    if not isinstance(response.data, list):
+        raise ValueError("The document lookup response is invalid.")
+    if not response.data:
+        return False
+
+    storage_path = response.data[0].get("storage_path")
+    if not isinstance(storage_path, str) or not storage_path:
+        raise ValueError("The document has an invalid storage path.")
+
+    supabase.storage.from_("documents").remove([storage_path])
+    try:
+        supabase.schema("public").table("documents").delete().eq(
+            "id", document_id
+        ).execute()
+    except Exception as error:
+        raise RuntimeError(
+            "Storage deletion succeeded, but document metadata deletion failed."
+        ) from error
+    return True
+
+
 def _rollback_document(document_id: str, storage_path: str) -> list[str]:
     cleanup_actions: tuple[tuple[str, Callable[[], object]], ...] = (
         (
