@@ -1,6 +1,6 @@
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TypedDict
+from typing import Any, TypedDict
 from uuid import uuid4
 
 from ..supabase_client import supabase
@@ -11,6 +11,25 @@ class ProcessedChunk(TypedDict):
     page_number: int | None
     text: str
     embedding: list[float]
+
+
+def list_documents(limit: int = 50) -> list[dict[str, Any]]:
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+        raise ValueError("limit must be an integer between 1 and 100.")
+
+    response = (
+        supabase.schema("public")
+        .table("documents")
+        .select("id,filename,file_type,file_size,created_at")
+        .order("created_at", desc=True)
+        .limit(limit)
+        .execute()
+    )
+    if not isinstance(response.data, list) or not all(
+        isinstance(record, dict) for record in response.data
+    ):
+        raise ValueError("The document listing response is invalid.")
+    return response.data
 
 
 def _rollback_document(document_id: str, storage_path: str) -> list[str]:

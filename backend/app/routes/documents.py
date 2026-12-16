@@ -1,10 +1,11 @@
 import logging
 from pathlib import Path
+from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 
 from ..services.document_processor import process_document
-from ..services.document_storage import store_document
+from ..services.document_storage import list_documents, store_document
 from ..services.embedding_service import generate_embeddings
 
 logger = logging.getLogger(__name__)
@@ -13,6 +14,17 @@ router = APIRouter(prefix="/documents")
 
 CHUNK_SIZE = 1024 * 1024
 MAX_UPLOAD_SIZE = 10 * CHUNK_SIZE
+
+
+@router.get("")
+def get_documents(limit: int = Query(default=50, ge=1, le=100)) -> dict[str, Any]:
+    try:
+        return {"documents": list_documents(limit)}
+    except Exception as error:
+        logger.exception("Failed to list documents.")
+        raise HTTPException(
+            status_code=500, detail="Failed to list documents."
+        ) from error
 
 
 @router.post("/upload")
