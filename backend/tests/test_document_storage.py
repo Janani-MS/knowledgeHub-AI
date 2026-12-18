@@ -152,7 +152,52 @@ class StoreDocumentTests(unittest.TestCase):
             client.schema.return_value.table.return_value.insert.call_args.args[0]
         )
         self.assertEqual(metadata["user_id"], user_id)
+        self.assertEqual(metadata["filename"], "notes.PDF")
         self.assertEqual(metadata["storage_path"], expected_path)
+
+    def test_sanitized_filenames_are_stored_without_changing_storage_path(self) -> None:
+        cases = [
+            ("Normal report 2026.txt", "Normal report 2026.txt", ".txt"),
+            ("../../private/report.pdf", "report.pdf", ".pdf"),
+            (r"C:\Users\alice\..\report.PDF", "report.PDF", ".pdf"),
+            ('report<>:"|?*\x00\x7f\n.txt', "report.txt", ".txt"),
+            ("report.PD?F", "report.PDF", ".pdf"),
+            ("Résumé 世界 📝.pdf", "Résumé 世界 📝.pdf", ".pdf"),
+        ]
+        document_id = "12345678-1234-5678-1234-567812345678"
+        for filename, expected, extension in cases:
+            with self.subTest(filename=filename):
+                client = Mock()
+                service = self._load_service(client)
+                with patch.object(service, "uuid4", return_value=document_id):
+                    service.store_document(filename, b"content", [], "user-123")
+
+                metadata = client.schema.return_value.table.return_value.insert.call_args.args[0]
+                self.assertEqual(metadata["filename"], expected)
+                self.assertEqual(metadata["file_type"], extension.lstrip("."))
+                client.storage.from_.return_value.upload.assert_called_once_with(
+                    f"user-123/{document_id}{extension}", b"content"
+                )
+
+    def test_unsupported_extensions_are_rejected_before_upload(self) -> None:
+        for filename in ("program.exe", "document", "report.pdf.exe", "report.pdf."):
+            with self.subTest(filename=filename):
+                client = Mock()
+                service = self._load_service(client)
+                with self.assertRaisesRegex(ValueError, "Only PDF and TXT"):
+                    service.store_document(filename, b"content", [], "user-123")
+                client.storage.from_.assert_not_called()
+                client.schema.assert_not_called()
+
+    def test_invalid_filenames_are_rejected_before_upload(self) -> None:
+        for filename in ("", " ", ".", "..", ".pdf", ".txt", "<>?.pdf", "../", "dir\\"):
+            with self.subTest(filename=filename):
+                client = Mock()
+                service = self._load_service(client)
+                with self.assertRaisesRegex(ValueError, "valid basename"):
+                    service.store_document(filename, b"content", [], "user-123")
+                client.storage.from_.assert_not_called()
+                client.schema.assert_not_called()
 
     def test_rollback_removes_user_specific_storage_path(self) -> None:
         client = Mock()

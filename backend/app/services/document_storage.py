@@ -1,6 +1,7 @@
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, TypedDict
+from unicodedata import category
 from uuid import uuid4
 
 from ..supabase_client import supabase
@@ -11,6 +12,22 @@ class ProcessedChunk(TypedDict):
     page_number: int | None
     text: str
     embedding: list[float]
+
+
+def sanitize_filename(filename: str) -> str:
+    basename = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    sanitized = "".join(
+        char
+        for char in basename
+        if char not in '<>:"/\\|?*' and category(char) not in {"Cc", "Cf"}
+    )
+    suffix = Path(sanitized).suffix
+    if sanitized.lower() in {".pdf", ".txt"}:
+        raise ValueError("Filename must have a valid basename.")
+    stem = sanitized[:-len(suffix)] if suffix else sanitized
+    if not any(char != "." and not char.isspace() for char in stem):
+        raise ValueError("Filename must have a valid basename.")
+    return sanitized
 
 
 def list_documents(user_id: str, limit: int = 50) -> list[dict[str, Any]]:
@@ -101,8 +118,11 @@ def store_document(
     chunks: Sequence[ProcessedChunk],
     user_id: str,
 ) -> str:
+    sanitized_filename = sanitize_filename(filename)
+    extension = Path(sanitized_filename).suffix.lower()
+    if extension not in {".pdf", ".txt"}:
+        raise ValueError("Only PDF and TXT files are supported.")
     document_id = str(uuid4())
-    extension = Path(filename).suffix.lower()
     storage_path = f"{user_id}/{document_id}{extension}"
 
     try:
@@ -112,7 +132,7 @@ def store_document(
             {
                 "id": document_id,
                 "user_id": user_id,
-                "filename": filename,
+                "filename": sanitized_filename,
                 "file_type": extension.lstrip("."),
                 "file_size": len(file_bytes),
                 "storage_path": storage_path,
