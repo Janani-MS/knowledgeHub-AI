@@ -6,6 +6,7 @@ from ..supabase_client import supabase
 
 def search_similar_chunks(
     query_embedding: list[float],
+    user_id: str,
     match_count: int = 5,
     document_id: str | None = None,
 ) -> list[dict[str, Any]]:
@@ -29,6 +30,7 @@ def search_similar_chunks(
         "match_document_chunks",
         {
             "query_embedding": query_embedding,
+            "filter_user_id": user_id,
             "match_count": match_count,
             "filter_document_id": document_id,
         },

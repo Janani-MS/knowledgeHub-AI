@@ -6,7 +6,10 @@ from .search_service import search_similar_chunks
 
 
 def answer_question(
-    question: str, match_count: int = 5, document_id: str | None = None
+    question: str,
+    user_id: str,
+    match_count: int = 5,
+    document_id: str | None = None,
 ) -> dict[str, Any]:
     if not isinstance(question, str) or not question.strip():
         raise ValueError("Question must be a non-empty string.")
@@ -15,7 +18,10 @@ def answer_question(
 
     embedding = generate_embedding(question)
     chunks = search_similar_chunks(
-        embedding, match_count=match_count, document_id=document_id
+        embedding,
+        user_id=user_id,
+        match_count=match_count,
+        document_id=document_id,
     )
     if not chunks:
         return {"answer": "No relevant document information was found.", "sources": []}

@@ -1,13 +1,15 @@
+import argparse
+
 from app.services.embedding_service import generate_embedding
 from app.services.search_service import search_similar_chunks
 
 
-def main() -> None:
+def main(user_id: str) -> None:
     question = "How does KnowledgeHub AI find relevant information?"
     print(f"Question: {question}")
 
     embedding = generate_embedding(question)
-    results = search_similar_chunks(embedding, match_count=5)
+    results = search_similar_chunks(embedding, user_id=user_id, match_count=5)
 
     if not results:
         print("No matching chunks found.")
@@ -23,4 +25,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("user_id", help="Supabase user UUID to scope the search.")
+    main(parser.parse_args().user_id)

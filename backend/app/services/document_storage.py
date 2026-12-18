@@ -13,7 +13,7 @@ class ProcessedChunk(TypedDict):
     embedding: list[float]
 
 
-def list_documents(limit: int = 50) -> list[dict[str, Any]]:
+def list_documents(user_id: str, limit: int = 50) -> list[dict[str, Any]]:
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
         raise ValueError("limit must be an integer between 1 and 100.")
 
@@ -21,6 +21,7 @@ def list_documents(limit: int = 50) -> list[dict[str, Any]]:
         supabase.schema("public")
         .table("documents")
         .select("id,filename,file_type,file_size,created_at")
+        .eq("user_id", user_id)
         .order("created_at", desc=True)
         .limit(limit)
         .execute()
@@ -32,12 +33,13 @@ def list_documents(limit: int = 50) -> list[dict[str, Any]]:
     return response.data
 
 
-def delete_document(document_id: str) -> bool:
+def delete_document(document_id: str, user_id: str) -> bool:
     response = (
         supabase.schema("public")
         .table("documents")
         .select("storage_path")
         .eq("id", document_id)
+        .eq("user_id", user_id)
         .execute()
     )
     if not isinstance(response.data, list):
@@ -53,7 +55,7 @@ def delete_document(document_id: str) -> bool:
     try:
         supabase.schema("public").table("documents").delete().eq(
             "id", document_id
-        ).execute()
+        ).eq("user_id", user_id).execute()
     except Exception as error:
         raise RuntimeError(
             "Storage deletion succeeded, but document metadata deletion failed."
@@ -94,11 +96,14 @@ def _rollback_document(document_id: str, storage_path: str) -> list[str]:
 
 
 def store_document(
-    filename: str, file_bytes: bytes, chunks: Sequence[ProcessedChunk]
+    filename: str,
+    file_bytes: bytes,
+    chunks: Sequence[ProcessedChunk],
+    user_id: str,
 ) -> str:
     document_id = str(uuid4())
     extension = Path(filename).suffix.lower()
-    storage_path = f"{document_id}{extension}"
+    storage_path = f"{user_id}/{document_id}{extension}"
 
     try:
         supabase.storage.from_("documents").upload(storage_path, file_bytes)
@@ -106,6 +111,7 @@ def store_document(
         supabase.schema("public").table("documents").insert(
             {
                 "id": document_id,
+                "user_id": user_id,
                 "filename": filename,
                 "file_type": extension.lstrip("."),
                 "file_size": len(file_bytes),

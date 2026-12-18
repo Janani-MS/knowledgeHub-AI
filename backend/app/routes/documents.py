@@ -3,8 +3,9 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
+from ..auth import get_current_user_id
 from ..services.document_processor import process_document
 from ..services.document_storage import delete_document, list_documents, store_document
 from ..services.embedding_service import generate_embeddings
@@ -18,9 +19,12 @@ MAX_UPLOAD_SIZE = 10 * CHUNK_SIZE
 
 
 @router.get("")
-def get_documents(limit: int = Query(default=50, ge=1, le=100)) -> dict[str, Any]:
+def get_documents(
+    limit: int = Query(default=50, ge=1, le=100),
+    user_id: str = Depends(get_current_user_id),
+) -> dict[str, Any]:
     try:
-        return {"documents": list_documents(limit)}
+        return {"documents": list_documents(user_id, limit)}
     except Exception as error:
         logger.exception("Failed to list documents.")
         raise HTTPException(
@@ -29,9 +33,12 @@ def get_documents(limit: int = Query(default=50, ge=1, le=100)) -> dict[str, Any
 
 
 @router.delete("/{document_id}")
-def remove_document(document_id: UUID) -> dict[str, str]:
+def remove_document(
+    document_id: UUID,
+    user_id: str = Depends(get_current_user_id),
+) -> dict[str, str]:
     try:
-        deleted = delete_document(str(document_id))
+        deleted = delete_document(str(document_id), user_id)
     except Exception as error:
         logger.exception("Failed to delete document.")
         raise HTTPException(
@@ -46,6 +53,7 @@ def remove_document(document_id: UUID) -> dict[str, str]:
 @router.post("/upload")
 async def upload_document(
     file: UploadFile = File(...),
+    user_id: str = Depends(get_current_user_id),
 ) -> dict[str, str | int]:
     try:
         filename = file.filename
@@ -87,7 +95,7 @@ async def upload_document(
             chunk["embedding"] = embedding
 
         try:
-            document_id = store_document(filename, file_bytes, chunks)
+            document_id = store_document(filename, file_bytes, chunks, user_id)
         except Exception as error:
             logger.exception("Failed to store document.")
             raise HTTPException(

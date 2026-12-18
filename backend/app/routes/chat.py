@@ -3,11 +3,12 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, field_validator
 
+from ..auth import get_current_user_id
 from ..services.rag_service import answer_question
 
 logger = logging.getLogger(__name__)
@@ -43,10 +44,13 @@ class AskRequest(BaseModel):
 
 
 @router.post("/ask")
-def ask(request: AskRequest) -> dict[str, Any]:
+def ask(
+    request: AskRequest, user_id: str = Depends(get_current_user_id)
+) -> dict[str, Any]:
     try:
         return answer_question(
             request.question,
+            user_id=user_id,
             match_count=request.match_count,
             document_id=str(request.document_id) if request.document_id else None,
         )
