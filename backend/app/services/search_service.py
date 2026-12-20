@@ -10,6 +10,10 @@ def search_similar_chunks(
     match_count: int = 5,
     document_id: str | None = None,
 ) -> list[dict[str, Any]]:
+    if not isinstance(query_embedding, list):
+        raise ValueError("Query embedding must be a list.")
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise ValueError("user_id must be a non-empty string.")
     if len(query_embedding) != 1536:
         raise ValueError("Query embedding must contain exactly 1536 values.")
     try:
