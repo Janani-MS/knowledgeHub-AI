@@ -58,7 +58,7 @@ async def upload_document(
     try:
         filename = file.filename
         extension = Path(filename or "").suffix.lower()
-        if not filename or extension not in {".pdf", ".txt"}:
+        if not filename or not filename.strip() or extension not in {".pdf", ".txt"}:
             raise HTTPException(status_code=400, detail="Only PDF and TXT files are supported.")
 
         size = 0
