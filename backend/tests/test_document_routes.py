@@ -1,4 +1,6 @@
+import asyncio
 import importlib.util
+import io
 import sys
 import types
 import unittest
@@ -6,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, UploadFile
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.testclient import TestClient
 
@@ -155,6 +157,128 @@ class DeleteDocumentRouteTests(unittest.TestCase):
             [{**chunks[0], "embedding": [0.1, 0.2]}],
             "authenticated-user-id",
         )
+
+    def test_upload_rejects_unsupported_extension_before_processing(self) -> None:
+        response = self.client.post(
+            "/documents/upload",
+            files={"file": ("notes.exe", b"document text", "application/octet-stream")},
+            headers={"Authorization": "Bearer test-token"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.process_document.assert_not_called()
+        self.generate_embeddings.assert_not_called()
+        self.store_document.assert_not_called()
+
+    def test_upload_rejects_empty_and_whitespace_filenames(self) -> None:
+        for filename in ("", "   "):
+            with self.subTest(filename=filename):
+                file = UploadFile(
+                    file=io.BytesIO(b"document text"), filename=filename
+                )
+                with self.assertRaises(HTTPException) as raised:
+                    asyncio.run(
+                        self.routes.upload_document(
+                            file, user_id="authenticated-user-id"
+                        )
+                    )
+                self.assertEqual(raised.exception.status_code, 400)
+                self.process_document.assert_not_called()
+                self.generate_embeddings.assert_not_called()
+                self.store_document.assert_not_called()
+                self.assertTrue(file.file.closed)
+
+    def test_upload_rejects_missing_filename(self) -> None:
+        file = UploadFile(file=io.BytesIO(b"document text"), filename=None)
+        with self.assertRaises(HTTPException) as raised:
+            asyncio.run(
+                self.routes.upload_document(file, user_id="authenticated-user-id")
+            )
+        self.assertEqual(raised.exception.status_code, 400)
+        self.process_document.assert_not_called()
+        self.generate_embeddings.assert_not_called()
+        self.store_document.assert_not_called()
+        self.assertTrue(file.file.closed)
+
+    def test_upload_rejects_file_over_10_mb_before_processing(self) -> None:
+        response = self.client.post(
+            "/documents/upload",
+            files={
+                "file": (
+                    "large.txt",
+                    b"x" * (10 * 1024 * 1024 + 1),
+                    "text/plain",
+                )
+            },
+            headers={"Authorization": "Bearer test-token"},
+        )
+        self.assertEqual(response.status_code, 413)
+        self.process_document.assert_not_called()
+        self.generate_embeddings.assert_not_called()
+        self.store_document.assert_not_called()
+
+    def test_upload_returns_400_when_document_processing_fails(self) -> None:
+        self.process_document.side_effect = ValueError("invalid document")
+        response = self.client.post(
+            "/documents/upload",
+            files={"file": ("notes.txt", b"document text", "text/plain")},
+            headers={"Authorization": "Bearer test-token"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.generate_embeddings.assert_not_called()
+        self.store_document.assert_not_called()
+
+    def test_upload_returns_400_when_extracted_chunks_are_empty(self) -> None:
+        self.process_document.return_value = []
+        response = self.client.post(
+            "/documents/upload",
+            files={"file": ("notes.txt", b"document text", "text/plain")},
+            headers={"Authorization": "Bearer test-token"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.generate_embeddings.assert_not_called()
+        self.store_document.assert_not_called()
+
+    def test_upload_returns_502_when_embedding_generation_fails(self) -> None:
+        self.process_document.return_value = [
+            {"chunk_index": 0, "page_number": None, "text": "document text"}
+        ]
+        self.generate_embeddings.side_effect = RuntimeError("provider failure")
+        response = self.client.post(
+            "/documents/upload",
+            files={"file": ("notes.txt", b"document text", "text/plain")},
+            headers={"Authorization": "Bearer test-token"},
+        )
+        self.assertEqual(response.status_code, 502)
+        self.store_document.assert_not_called()
+
+    def test_upload_returns_502_when_embedding_count_mismatches(self) -> None:
+        self.process_document.return_value = [
+            {"chunk_index": 0, "page_number": None, "text": "document text"}
+        ]
+        self.generate_embeddings.return_value = []
+        response = self.client.post(
+            "/documents/upload",
+            files={"file": ("notes.txt", b"document text", "text/plain")},
+            headers={"Authorization": "Bearer test-token"},
+        )
+        self.assertEqual(response.status_code, 502)
+        self.store_document.assert_not_called()
+
+    def test_upload_storage_failure_returns_safe_500(self) -> None:
+        self.process_document.return_value = [
+            {"chunk_index": 0, "page_number": None, "text": "document text"}
+        ]
+        self.generate_embeddings.return_value = [[0.1, 0.2]]
+        self.store_document.side_effect = RuntimeError("sensitive storage details")
+        with patch.object(self.routes.logger, "exception"):
+            response = self.client.post(
+                "/documents/upload",
+                files={"file": ("notes.txt", b"document text", "text/plain")},
+                headers={"Authorization": "Bearer test-token"},
+            )
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json(), {"detail": "Failed to store document."})
+        self.assertNotIn("sensitive storage details", response.text)
 
     def test_service_failure(self) -> None:
         self.delete_document.side_effect = RuntimeError("sensitive internal details")
