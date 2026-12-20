@@ -46,6 +46,8 @@ def generate_answer(question: str, retrieved_chunks: list[dict]) -> str:
         "Document chunks (JSON):\n"
         f"{json.dumps(retrieved_chunks, ensure_ascii=False)}"
     )
+    safety_blocked = False
+    answer: str | None = None
     try:
         client = genai.Client(api_key=GEMINI_API_KEY)
         try:
@@ -61,12 +63,34 @@ def generate_answer(question: str, retrieved_chunks: list[dict]) -> str:
                     )
                 ),
             )
-            answer = response.text
+            prompt_feedback = getattr(response, "prompt_feedback", None)
+            safety_blocked = (
+                getattr(prompt_feedback, "block_reason", None)
+                == types.BlockedReason.SAFETY
+            )
+            if not safety_blocked:
+                for candidate in getattr(response, "candidates", None) or []:
+                    if (
+                        getattr(candidate, "finish_reason", None)
+                        == types.FinishReason.SAFETY
+                    ):
+                        safety_blocked = True
+                        break
+                    if any(
+                        getattr(rating, "blocked", None) is True
+                        for rating in getattr(candidate, "safety_ratings", None) or []
+                    ):
+                        safety_blocked = True
+                        break
+            if not safety_blocked:
+                answer = response.text
         finally:
             client.close()
     except Exception:
         raise RuntimeError("Answer generation failed. Please try again.") from None
 
+    if safety_blocked:
+        raise ValueError("The answer was blocked by the safety filter.")
     if not answer or not answer.strip():
         raise ValueError("The answer API response did not contain text.")
     return answer
