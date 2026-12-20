@@ -80,29 +80,45 @@ def delete_document(document_id: str, user_id: str) -> bool:
     return True
 
 
-def _rollback_document(document_id: str, storage_path: str) -> list[str]:
-    cleanup_actions: tuple[tuple[str, Callable[[], object]], ...] = (
-        (
-            "delete chunks",
-            lambda: supabase.schema("public")
-            .table("document_chunks")
-            .delete()
-            .eq("document_id", document_id)
-            .execute(),
-        ),
-        (
-            "delete metadata",
-            lambda: supabase.schema("public")
-            .table("documents")
-            .delete()
-            .eq("id", document_id)
-            .execute(),
-        ),
-        (
-            "remove uploaded file",
-            lambda: supabase.storage.from_("documents").remove([storage_path]),
-        ),
-    )
+def _rollback_document(
+    document_id: str,
+    storage_path: str,
+    *,
+    chunks_may_exist: bool,
+    metadata_may_exist: bool,
+    storage_file_may_exist: bool,
+) -> list[str]:
+    cleanup_actions: list[tuple[str, Callable[[], object]]] = []
+    if chunks_may_exist:
+        cleanup_actions.append(
+            (
+                "delete chunks",
+                lambda: supabase.schema("public")
+                .table("document_chunks")
+                .delete()
+                .eq("document_id", document_id)
+                .execute(),
+            )
+        )
+    if metadata_may_exist:
+        cleanup_actions.append(
+            (
+                "delete metadata",
+                lambda: supabase.schema("public")
+                .table("documents")
+                .delete()
+                .eq("id", document_id)
+                .execute(),
+            )
+        )
+    if storage_file_may_exist:
+        cleanup_actions.append(
+            (
+                "remove uploaded file",
+                lambda: supabase.storage.from_("documents").remove([storage_path]),
+            )
+        )
+
     failed_actions: list[str] = []
     for action_name, action in cleanup_actions:
         try:
@@ -124,11 +140,16 @@ def store_document(
         raise ValueError("Only PDF and TXT files are supported.")
     document_id = str(uuid4())
     storage_path = f"{user_id}/{document_id}{extension}"
+    storage_file_may_exist = False
+    metadata_may_exist = False
+    chunks_may_exist = False
 
     try:
-        supabase.storage.from_("documents").upload(storage_path, file_bytes)
+        storage_bucket = supabase.storage.from_("documents")
+        storage_file_may_exist = True
+        storage_bucket.upload(storage_path, file_bytes)
 
-        supabase.schema("public").table("documents").insert(
+        metadata_insert = supabase.schema("public").table("documents").insert(
             {
                 "id": document_id,
                 "user_id": user_id,
@@ -137,7 +158,9 @@ def store_document(
                 "file_size": len(file_bytes),
                 "storage_path": storage_path,
             }
-        ).execute()
+        )
+        metadata_may_exist = True
+        metadata_insert.execute()
 
         if chunks:
             chunk_rows = [
@@ -150,11 +173,19 @@ def store_document(
                 }
                 for chunk in chunks
             ]
-            supabase.schema("public").table("document_chunks").insert(
-                chunk_rows
-            ).execute()
+            chunks_insert = supabase.schema("public").table(
+                "document_chunks"
+            ).insert(chunk_rows)
+            chunks_may_exist = True
+            chunks_insert.execute()
     except Exception as error:
-        cleanup_errors = _rollback_document(document_id, storage_path)
+        cleanup_errors = _rollback_document(
+            document_id,
+            storage_path,
+            chunks_may_exist=chunks_may_exist,
+            metadata_may_exist=metadata_may_exist,
+            storage_file_may_exist=storage_file_may_exist,
+        )
         if cleanup_errors:
             raise RuntimeError(
                 "Document insertion failed and rollback was incomplete: "

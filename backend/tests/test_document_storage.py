@@ -122,6 +122,16 @@ class DeleteDocumentTests(unittest.TestCase):
 
 
 class StoreDocumentTests(unittest.TestCase):
+    def _mock_store_client(self) -> tuple[Mock, Mock, Mock]:
+        client = Mock()
+        documents_table = Mock()
+        chunks_table = Mock()
+        client.schema.return_value.table.side_effect = {
+            "documents": documents_table,
+            "document_chunks": chunks_table,
+        }.__getitem__
+        return client, documents_table, chunks_table
+
     def _load_service(self, client: Mock):
         fake_client_module = types.ModuleType("app.supabase_client")
         fake_client_module.supabase = client
@@ -213,6 +223,83 @@ class StoreDocumentTests(unittest.TestCase):
         client.storage.from_().remove.assert_called_once_with(
             [f"{user_id}/{document_id}.txt"]
         )
+
+    def test_upload_failure_only_attempts_storage_cleanup(self) -> None:
+        client, _, _ = self._mock_store_client()
+        client.storage.from_.return_value.upload.side_effect = RuntimeError(
+            "upload failed"
+        )
+        service = self._load_service(client)
+
+        with self.assertRaisesRegex(RuntimeError, "upload failed"):
+            service.store_document("notes.txt", b"text", [], "user-123")
+
+        client.schema.assert_not_called()
+        client.storage.from_().remove.assert_called_once()
+
+    def test_metadata_failure_cleans_metadata_and_storage_only(self) -> None:
+        client, documents_table, chunks_table = self._mock_store_client()
+        documents_table.insert.return_value.execute.side_effect = RuntimeError(
+            "metadata insert failed"
+        )
+        service = self._load_service(client)
+        chunk = {
+            "chunk_index": 0,
+            "page_number": None,
+            "text": "content",
+            "embedding": [0.1],
+        }
+
+        with self.assertRaisesRegex(RuntimeError, "metadata insert failed"):
+            service.store_document("notes.txt", b"text", [chunk], "user-123")
+
+        documents_table.delete.return_value.eq.return_value.execute.assert_called_once()
+        chunks_table.delete.assert_not_called()
+        client.storage.from_().remove.assert_called_once()
+
+    def test_chunk_failure_cleans_chunks_metadata_and_storage(self) -> None:
+        client, documents_table, chunks_table = self._mock_store_client()
+        chunks_table.insert.return_value.execute.side_effect = RuntimeError(
+            "chunk insert failed"
+        )
+        service = self._load_service(client)
+        chunk = {
+            "chunk_index": 0,
+            "page_number": None,
+            "text": "content",
+            "embedding": [0.1],
+        }
+
+        with self.assertRaisesRegex(RuntimeError, "chunk insert failed"):
+            service.store_document("notes.txt", b"text", [chunk], "user-123")
+
+        chunks_table.delete.return_value.eq.return_value.execute.assert_called_once()
+        documents_table.delete.return_value.eq.return_value.execute.assert_called_once()
+        client.storage.from_().remove.assert_called_once()
+
+    def test_cleanup_failure_does_not_stop_remaining_cleanup(self) -> None:
+        client, documents_table, chunks_table = self._mock_store_client()
+        chunks_table.insert.return_value.execute.side_effect = RuntimeError(
+            "chunk insert failed"
+        )
+        chunks_table.delete.return_value.eq.return_value.execute.side_effect = (
+            RuntimeError("chunk cleanup failed")
+        )
+        service = self._load_service(client)
+        chunk = {
+            "chunk_index": 0,
+            "page_number": None,
+            "text": "content",
+            "embedding": [0.1],
+        }
+
+        with self.assertRaisesRegex(RuntimeError, "rollback was incomplete") as raised:
+            service.store_document("notes.txt", b"text", [chunk], "user-123")
+
+        self.assertIn("delete chunks", str(raised.exception))
+        self.assertEqual(str(raised.exception.__cause__), "chunk insert failed")
+        documents_table.delete.return_value.eq.return_value.execute.assert_called_once()
+        client.storage.from_().remove.assert_called_once()
 
 
 if __name__ == "__main__":
