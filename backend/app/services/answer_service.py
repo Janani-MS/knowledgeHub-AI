@@ -1,4 +1,5 @@
 import json
+import math
 
 from google import genai
 from google.genai import types
@@ -7,17 +8,38 @@ from ..config import GEMINI_API_KEY
 
 
 def generate_answer(question: str, retrieved_chunks: list[dict]) -> str:
-    if not question.strip():
+    if not isinstance(question, str) or not question.strip():
         raise ValueError("Question must not be empty.")
-    if not retrieved_chunks:
-        raise ValueError("At least one retrieved chunk is required.")
+    if not isinstance(retrieved_chunks, list) or not retrieved_chunks:
+        raise ValueError("Retrieved chunks must be a non-empty list.")
     for chunk in retrieved_chunks:
         if not isinstance(chunk, dict) or not {
             "filename", "page_number", "content", "similarity"
         }.issubset(chunk):
             raise ValueError("Each chunk must include filename, page_number, content, and similarity.")
+        if not isinstance(chunk["filename"], str) or not chunk["filename"].strip():
+            raise ValueError("Each chunk's filename must be a non-empty string.")
         if not isinstance(chunk["content"], str) or not chunk["content"].strip():
             raise ValueError("Each chunk's content must be a non-empty string.")
+        page_number = chunk["page_number"]
+        if page_number is not None and (
+            not isinstance(page_number, int)
+            or isinstance(page_number, bool)
+            or page_number <= 0
+        ):
+            raise ValueError("Each chunk's page_number must be a positive integer or None.")
+        similarity = chunk["similarity"]
+        if (
+            not isinstance(similarity, (int, float))
+            or isinstance(similarity, bool)
+        ):
+            raise ValueError("Each chunk's similarity must be a finite numeric value.")
+        try:
+            is_finite_similarity = math.isfinite(similarity)
+        except OverflowError:
+            is_finite_similarity = False
+        if not is_finite_similarity:
+            raise ValueError("Each chunk's similarity must be a finite numeric value.")
 
     prompt = (
         f"Question: {question}\n\n"
