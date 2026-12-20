@@ -76,6 +76,52 @@ class ChatOwnershipTests(unittest.TestCase):
             document_id=document_id,
         )
 
+    def test_blank_and_overlong_questions_return_400(self) -> None:
+        for question in ("", " \t\n", "q" * 2001):
+            with self.subTest(question_length=len(question)):
+                response = self.client.post(
+                    "/ask",
+                    json={"question": question},
+                    headers={"Authorization": "Bearer test-token"},
+                )
+                self.assertEqual(response.status_code, 400)
+        self.answer_question.assert_not_called()
+
+    def test_invalid_match_count_returns_400(self) -> None:
+        for match_count in (0, 11, "5", 1.5, True):
+            with self.subTest(match_count=match_count):
+                response = self.client.post(
+                    "/ask",
+                    json={"question": "A question?", "match_count": match_count},
+                    headers={"Authorization": "Bearer test-token"},
+                )
+                self.assertEqual(response.status_code, 400)
+        self.answer_question.assert_not_called()
+
+    def test_invalid_document_id_returns_400(self) -> None:
+        response = self.client.post(
+            "/ask",
+            json={"question": "A question?", "document_id": "not-a-uuid"},
+            headers={"Authorization": "Bearer test-token"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.answer_question.assert_not_called()
+
+    def test_service_failure_returns_sanitized_500(self) -> None:
+        self.answer_question.side_effect = RuntimeError(
+            "sensitive internal details"
+        )
+        response = self.client.post(
+            "/ask",
+            json={"question": "A question?"},
+            headers={"Authorization": "Bearer test-token"},
+        )
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(
+            response.json(), {"detail": "Failed to answer question."}
+        )
+        self.assertNotIn("sensitive internal details", response.text)
+
 
 class RagOwnershipTests(unittest.TestCase):
     def setUp(self) -> None:
