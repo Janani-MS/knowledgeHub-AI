@@ -1,4 +1,5 @@
 from typing import Any
+from uuid import UUID
 
 from .answer_service import generate_answer
 from .embedding_service import generate_embedding
@@ -13,8 +14,17 @@ def answer_question(
 ) -> dict[str, Any]:
     if not isinstance(question, str) or not question.strip():
         raise ValueError("Question must be a non-empty string.")
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise ValueError("user_id must be a non-empty string.")
     if not isinstance(match_count, int) or isinstance(match_count, bool) or match_count <= 0:
         raise ValueError("match_count must be a positive integer.")
+    if document_id is not None:
+        if not isinstance(document_id, str):
+            raise ValueError("document_id must be a valid UUID string or None.")
+        try:
+            UUID(document_id)
+        except ValueError as error:
+            raise ValueError("document_id must be a valid UUID string or None.") from error
 
     embedding = generate_embedding(question)
     chunks = search_similar_chunks(

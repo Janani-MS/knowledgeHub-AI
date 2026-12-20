@@ -79,6 +79,7 @@ class ChatOwnershipTests(unittest.TestCase):
 
 class RagOwnershipTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.document_id = str(uuid4())
         answer = types.ModuleType("app.services.answer_service")
         answer.generate_answer = Mock(return_value="grounded answer")
         embedding = types.ModuleType("app.services.embedding_service")
@@ -87,7 +88,7 @@ class RagOwnershipTests(unittest.TestCase):
         search.search_similar_chunks = Mock(
             return_value=[
                 {
-                    "document_id": "doc-1",
+                    "document_id": self.document_id,
                     "filename": "notes.txt",
                     "chunk_index": 0,
                     "page_number": None,
@@ -111,18 +112,18 @@ class RagOwnershipTests(unittest.TestCase):
 
     def test_rag_forwards_user_id_and_preserves_sources(self) -> None:
         result = self.rag.answer_question(
-            "A question?", "user-123", match_count=3, document_id="doc-1"
+            "A question?", "user-123", match_count=3, document_id=self.document_id
         )
         self.generate_embedding.assert_called_once_with("A question?")
         self.search_similar_chunks.assert_called_once_with(
             [0.1] * 1536,
             user_id="user-123",
             match_count=3,
-            document_id="doc-1",
+            document_id=self.document_id,
         )
         self.generate_answer.assert_called_once()
         self.assertEqual(result["answer"], "grounded answer")
-        self.assertEqual(result["sources"][0]["document_id"], "doc-1")
+        self.assertEqual(result["sources"][0]["document_id"], self.document_id)
 
     def test_no_results_skips_answer_generation(self) -> None:
         self.search_similar_chunks.return_value = []
@@ -142,6 +143,25 @@ class RagOwnershipTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.rag.answer_question(question, "user-123", match_count)
         self.generate_embedding.assert_not_called()
+        self.search_similar_chunks.assert_not_called()
+
+    def test_invalid_user_ids_are_rejected_before_services(self) -> None:
+        for user_id in ("", " \t\n", None, 123):
+            with self.subTest(user_id=user_id):
+                with self.assertRaises(ValueError):
+                    self.rag.answer_question("A question?", user_id)
+        self.generate_embedding.assert_not_called()
+        self.search_similar_chunks.assert_not_called()
+
+    def test_invalid_document_ids_are_rejected_before_services(self) -> None:
+        for document_id in ("not-a-uuid", "", 123):
+            with self.subTest(document_id=document_id):
+                with self.assertRaises(ValueError):
+                    self.rag.answer_question(
+                        "A question?", "user-123", document_id=document_id
+                    )
+        self.generate_embedding.assert_not_called()
+        self.search_similar_chunks.assert_not_called()
 
 
 class SearchOwnershipTests(unittest.TestCase):
