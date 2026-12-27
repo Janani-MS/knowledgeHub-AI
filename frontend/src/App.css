@@ -169,6 +169,65 @@
   text-align: left;
 }
 
+.file-name {
+  min-width: 0;
+  flex: 1;
+}
+
+.delete-file-button {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #8d98a9;
+  opacity: 0;
+  transition: background 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.file-item:hover .delete-file-button,
+.delete-file-button:focus-visible {
+  opacity: 1;
+}
+
+.delete-file-button:hover:not(:disabled) {
+  background: #fff0f0;
+  color: #bd3b43;
+}
+
+.delete-file-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.delete-spinner {
+  animation: delete-spin 900ms linear infinite;
+}
+
+@keyframes delete-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.document-feedback {
+  margin: 8px 10px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.document-feedback.success {
+  color: #24734b;
+}
+
+.document-feedback.error {
+  color: #a63333;
+}
+
 .document-state {
   margin: 0;
   padding: 5px 10px;
@@ -552,21 +611,24 @@
   opacity: 0.48;
 }
 
-.question-preview {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.chat-exchange {
   margin-top: 12px;
-  padding: 11px 14px;
+  padding: 16px 18px;
   border: 1px solid #dfe8f7;
   border-radius: 11px;
   background: rgba(255, 255, 255, 0.72);
-  color: #546177;
+  color: #354158;
   font-size: 14px;
+  line-height: 1.6;
 }
 
-.preview-label {
-  flex: 0 0 auto;
+.chat-message + .chat-message {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #edf1f6;
+}
+
+.chat-message-label {
   color: #2b6cf6;
   font-size: 11px;
   font-weight: 700;
@@ -574,19 +636,36 @@
   text-transform: uppercase;
 }
 
-.question-preview p {
-  overflow: hidden;
-  margin: 0;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.chat-message p {
+  margin: 5px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.question-preview small {
-  margin-left: auto;
+.chat-sources {
+  margin-top: 12px;
   color: #68758a;
-  font-size: 12px;
-  white-space: nowrap;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.chat-sources ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+
+.chat-status,
+.chat-error {
+  margin: 12px 0 0;
+  font-size: 14px;
+}
+
+.chat-status {
+  color: #68758a;
+}
+
+.chat-error {
+  color: #a63333;
 }
 
 .suggestions-section {
@@ -635,10 +714,15 @@
   transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
 }
 
-.suggestion-card:hover {
+.suggestion-card:hover:not(:disabled) {
   transform: translateY(-3px);
   border-color: #bbcef0;
   box-shadow: 0 13px 28px rgba(47, 72, 111, 0.09);
+}
+
+.suggestion-card:disabled {
+  cursor: wait;
+  opacity: 0.65;
 }
 
 .suggestion-card > span:nth-child(2) {
@@ -806,15 +890,6 @@
 
   .composer-footer > span {
     max-width: 190px;
-  }
-
-  .question-preview {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .question-preview small {
-    margin-left: 0;
   }
 
   .suggestions-section {

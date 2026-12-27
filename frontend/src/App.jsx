@@ -8,17 +8,25 @@ import {
   LayoutDashboard,
   Lightbulb,
   ListChecks,
+  LoaderCircle,
   Menu,
   MessageSquareText,
   Plus,
   Send,
   Sparkles,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react'
 import AuthScreen from './AuthScreen.jsx'
 import PasswordRecovery from './PasswordRecovery.jsx'
-import { listDocuments, uploadDocument } from './lib/documentsApi'
+import {
+  askQuestion,
+  deleteDocument,
+  DocumentApiError,
+  listDocuments,
+  uploadDocument,
+} from './lib/documentsApi'
 import { supabase } from './lib/supabase'
 import './App.css'
 
@@ -80,7 +88,10 @@ function Sidebar({
   documentsError,
   isUploading,
   uploadMessage,
+  isDeletingDocumentId,
+  documentMessage,
   onUploadFile,
+  onDeleteDocument,
 }) {
   const fileInputRef = useRef(null)
   const recentDocuments = documents.slice(0, 3)
@@ -135,10 +146,30 @@ function Sidebar({
                   <span className="file-name" title={document.filename}>
                     {document.filename}
                   </span>
+                  <button
+                    className="delete-file-button"
+                    type="button"
+                    aria-label={`Delete ${document.filename}`}
+                    title={`Delete ${document.filename}`}
+                    onClick={() => onDeleteDocument(document)}
+                    disabled={isDeletingDocumentId !== null}
+                  >
+                    {isDeletingDocumentId === document.id
+                      ? <LoaderCircle size={16} className="delete-spinner" />
+                      : <Trash2 size={16} />}
+                  </button>
                 </div>
               ))
             ) : (
               <p className="document-state">No documents yet.</p>
+            )}
+            {documentMessage && (
+              <p
+                className={`document-feedback ${documentMessage.type}`}
+                role={documentMessage.type === 'error' ? 'alert' : 'status'}
+              >
+                {documentMessage.text}
+              </p>
             )}
           </div>
         </nav>
@@ -253,11 +284,16 @@ function TopBar({ onOpenSidebar, user }) {
   )
 }
 
-function SuggestionCard({ suggestion, onSelect }) {
+function SuggestionCard({ suggestion, onSelect, disabled }) {
   const Icon = suggestion.icon
 
   return (
-    <button className="suggestion-card" type="button" onClick={() => onSelect(suggestion.question)}>
+    <button
+      className="suggestion-card"
+      type="button"
+      onClick={() => onSelect(suggestion.question)}
+      disabled={disabled}
+    >
       <span className={`suggestion-icon ${suggestion.color}`}>
         <Icon size={20} />
       </span>
@@ -270,7 +306,7 @@ function SuggestionCard({ suggestion, onSelect }) {
   )
 }
 
-function ChatComposer({ question, onQuestionChange, onSubmit }) {
+function ChatComposer({ question, onQuestionChange, onSubmit, isAsking }) {
   const textareaRef = useRef(null)
 
   const handleChange = (event) => {
@@ -281,7 +317,7 @@ function ChatComposer({ question, onQuestionChange, onSubmit }) {
 
   const submit = (event) => {
     event.preventDefault()
-    if (question.trim()) onSubmit()
+    if (question.trim() && !isAsking) onSubmit()
   }
 
   return (
@@ -298,12 +334,13 @@ function ChatComposer({ question, onQuestionChange, onSubmit }) {
           rows="2"
           placeholder="Ask anything about your documents..."
           aria-label="Ask a question"
+          disabled={isAsking}
         />
       </div>
       <div className="composer-footer">
         <span>Answers are grounded in your uploaded documents</span>
-        <button className="send-button" type="submit" disabled={!question.trim()}>
-          <span>Send</span>
+        <button className="send-button" type="submit" disabled={!question.trim() || isAsking}>
+          <span>{isAsking ? 'Asking...' : 'Send'}</span>
           <Send size={16} />
         </button>
       </div>
@@ -311,15 +348,51 @@ function ChatComposer({ question, onQuestionChange, onSubmit }) {
   )
 }
 
+function ChatExchange({ question, answer, sources }) {
+  return (
+    <div className="chat-exchange">
+      <div className="chat-message">
+        <span className="chat-message-label">You</span>
+        <p>{question}</p>
+      </div>
+      {answer !== undefined && (
+        <div className="chat-message">
+          <span className="chat-message-label">KnowledgeHub AI</span>
+          <p>{answer}</p>
+          {sources.length > 0 && (
+            <div className="chat-sources">
+              <strong>Sources</strong>
+              <ul>
+                {sources.map((source, index) => (
+                  <li key={`${source.document_id}-${source.chunk_index}-${index}`}>
+                    {source.filename}
+                    {source.page_number !== null && ` · Page ${source.page_number}`}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Dashboard({ user }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [question, setQuestion] = useState('')
-  const [lastQuestion, setLastQuestion] = useState('')
+  const [exchanges, setExchanges] = useState([])
+  const [pendingQuestion, setPendingQuestion] = useState('')
+  const [chatError, setChatError] = useState('')
+  const askingRef = useRef(false)
   const [documents, setDocuments] = useState([])
   const [isLoadingDocuments, setIsLoadingDocuments] = useState(true)
   const [documentsError, setDocumentsError] = useState('')
   const [isUploading, setIsUploading] = useState(false)
   const [uploadMessage, setUploadMessage] = useState(null)
+  const [isDeletingDocumentId, setIsDeletingDocumentId] = useState(null)
+  const [documentMessage, setDocumentMessage] = useState(null)
+  const deletingDocumentRef = useRef(null)
 
   const refreshDocuments = useCallback(async () => {
     setIsLoadingDocuments(true)
@@ -390,13 +463,66 @@ function Dashboard({ user }) {
     }
   }
 
+  const handleDeleteDocument = async (document) => {
+    if (deletingDocumentRef.current !== null) return
+    deletingDocumentRef.current = document.id
+    setIsDeletingDocumentId(document.id)
+    setDocumentMessage(null)
+
+    try {
+      await deleteDocument(document.id)
+      setDocuments((currentDocuments) =>
+        currentDocuments.filter((currentDocument) => currentDocument.id !== document.id),
+      )
+      setDocumentMessage({
+        type: 'success',
+        text: `${document.filename} deleted successfully.`,
+      })
+    } catch (error) {
+      if (error instanceof DocumentApiError && error.status === 404) {
+        setDocuments((currentDocuments) =>
+          currentDocuments.filter((currentDocument) => currentDocument.id !== document.id),
+        )
+        setDocumentMessage({
+          type: 'error',
+          text: `${document.filename} is no longer available and was removed from the list.`,
+        })
+      } else {
+        setDocumentMessage({
+          type: 'error',
+          text: error instanceof Error ? error.message : 'Could not delete this document.',
+        })
+      }
+    } finally {
+      deletingDocumentRef.current = null
+      setIsDeletingDocumentId(null)
+    }
+  }
+
   const selectSuggestion = (suggestedQuestion) => {
     setQuestion(suggestedQuestion)
   }
 
-  const submitQuestion = () => {
-    setLastQuestion(question.trim())
-    setQuestion('')
+  const submitQuestion = async () => {
+    const submittedQuestion = question.trim()
+    if (!submittedQuestion || askingRef.current) return
+
+    askingRef.current = true
+    setPendingQuestion(submittedQuestion)
+    setChatError('')
+    try {
+      const result = await askQuestion(submittedQuestion)
+      setExchanges((current) => [
+        ...current,
+        { question: submittedQuestion, answer: result.answer, sources: result.sources },
+      ])
+      setQuestion('')
+    } catch (error) {
+      setChatError(error instanceof Error ? error.message : 'Could not get an answer. Please try again.')
+    } finally {
+      askingRef.current = false
+      setPendingQuestion('')
+    }
   }
 
   return (
@@ -409,7 +535,10 @@ function Dashboard({ user }) {
         documentsError={documentsError}
         isUploading={isUploading}
         uploadMessage={uploadMessage}
+        isDeletingDocumentId={isDeletingDocumentId}
+        documentMessage={documentMessage}
         onUploadFile={handleUploadFile}
+        onDeleteDocument={handleDeleteDocument}
       />
 
       <div className="main-shell">
@@ -433,14 +562,18 @@ function Dashboard({ user }) {
               question={question}
               onQuestionChange={setQuestion}
               onSubmit={submitQuestion}
+              isAsking={Boolean(pendingQuestion)}
             />
-            {lastQuestion && (
-              <div className="question-preview" role="status">
-                <span className="preview-label">Ready to ask</span>
-                <p>{lastQuestion}</p>
-                <small>Backend connection coming soon</small>
-              </div>
+            {exchanges.map((exchange, index) => (
+              <ChatExchange key={index} {...exchange} />
+            ))}
+            {pendingQuestion && (
+              <>
+                <ChatExchange question={pendingQuestion} />
+                <p className="chat-status" role="status">Finding an answer...</p>
+              </>
             )}
+            {chatError && <p className="chat-error" role="alert">{chatError}</p>}
           </section>
 
           <section className="suggestions-section" aria-labelledby="suggestions-title">
@@ -454,6 +587,7 @@ function Dashboard({ user }) {
                   key={suggestion.title}
                   suggestion={suggestion}
                   onSelect={selectSuggestion}
+                  disabled={Boolean(pendingQuestion)}
                 />
               ))}
             </div>
@@ -504,7 +638,7 @@ function App() {
   }
 
   return session?.user
-    ? <Dashboard user={session.user} />
+    ? <Dashboard key={session.user.id} user={session.user} />
     : <AuthScreen brand={<Brand />} />
 }
 
